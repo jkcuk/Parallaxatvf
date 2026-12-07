@@ -487,11 +487,12 @@ label{
     </summary>
     <div class="editorActions">
         <select id="newObjectType" aria-label="New object type">
-            <option value="box">Box</option>
-            <option value="sphere">Sphere</option>
-            <option value="plane">Plane</option>
-            <option value="cylinder">Cylinder</option>
-            <option value="head">Head</option>
+            <option value="box">White box</option>
+            <option value="sphere">White sphere</option>
+            <option value="rectangle">White rectangle</option>
+            <option value="patternedRectangle">Patterned rectangle</option>
+            <option value="cylinder">White cylinder</option>
+            <option value="head">White head</option>
         </select>
         <button id="addObject" type="button">Add object</button>
     </div>
@@ -2492,7 +2493,6 @@ cameraTextureVideo.autoplay = true;
 cameraTextureVideo.muted = true;
 cameraTextureVideo.playsInline = true;
 let leftTextureStream = null;
-let activeTextureIsOwned = true;
 let textureSelectionVersion = 0;
 const projectorTextureVideo =
     document.createElement("video");
@@ -2505,7 +2505,36 @@ let projectorTextureSelectionVersion = 0;
 let projectorTexture =
     createRandomTexture(0x2468ace0);
 
-function updateimagePanelTextureCrop(texture)
+texturedObject.userData.textureOwned = true;
+texturedObject.userData.textureType = "random";
+texturedObject.userData.textureStatus = "Using random texture.";
+
+function getSelectedImagePanelObject()
+{
+    return selectedObject === texturedObject ||
+        selectedObject?.userData.patternedRectangle
+        ? selectedObject
+        : texturedObject;
+}
+
+function getImagePanelMaterial(object)
+{
+    return object.material;
+}
+
+function updateImagePanelTextureStatus(object, status)
+{
+    object.userData.textureStatus = status;
+    if(object === getSelectedImagePanelObject())
+    {
+        textureStatus.textContent = status;
+    }
+}
+
+function updateimagePanelTextureCrop(
+    texture,
+    object = texturedObject
+)
 {
     const textureAspect = getTextureAspect(texture);
     if(!textureAspect)
@@ -2514,10 +2543,10 @@ function updateimagePanelTextureCrop(texture)
     }
 
     const panelAspect =
-        texturedObject.geometry.parameters.width *
-        Math.abs(texturedObject.scale.x) /
-        (texturedObject.geometry.parameters.height *
-            Math.abs(texturedObject.scale.y));
+        object.geometry.parameters.width *
+        Math.abs(object.scale.x) /
+        (object.geometry.parameters.height *
+            Math.abs(object.scale.y));
     const repeatX =
         textureAspect > panelAspect
             ? panelAspect/textureAspect
@@ -2565,17 +2594,22 @@ function stopTextureStream(stream = leftTextureStream)
     }
 }
 
-function setimagePanelTexture(texture, owned = true)
+function setimagePanelTexture(
+    texture,
+    owned = true,
+    object = getSelectedImagePanelObject()
+)
 {
-    if(activeTextureIsOwned)
+    const material = getImagePanelMaterial(object);
+    if(object.userData.textureOwned !== false)
     {
-        texturedObject.material.map?.dispose();
+        material.map?.dispose();
     }
 
-    texturedObject.material.map = texture;
-    texturedObject.material.needsUpdate = true;
-    activeTextureIsOwned = owned;
-    updateimagePanelTextureCrop(texture);
+    material.map = texture;
+    material.needsUpdate = true;
+    object.userData.textureOwned = owned;
+    updateimagePanelTextureCrop(texture, object);
 }
 
 function createPatternTexture(pattern, periodicTile = false)
@@ -2710,14 +2744,18 @@ function createPatternTexture(pattern, periodicTile = false)
 async function selectimagePanelTexture()
 {
     const selectionVersion = ++textureSelectionVersion;
+    const targetObject = getSelectedImagePanelObject();
     stopTextureStream();
     const textureType = leftTextureSelect.value;
+    targetObject.userData.textureType = textureType;
 
     if(textureType === "image")
     {
         textureImageFile.hidden = false;
-        textureStatus.textContent =
-            "Choose an image file to use as the panel texture.";
+        updateImagePanelTextureStatus(
+            targetObject,
+            "Choose an image file to use as the panel texture."
+        );
         return;
     }
     textureImageFile.hidden = true;
@@ -2726,12 +2764,17 @@ async function selectimagePanelTexture()
     {
         if(!navigator.mediaDevices?.getUserMedia)
         {
-            textureStatus.textContent =
-                "Camera access requires HTTPS or localhost and a supported browser.";
+            updateImagePanelTextureStatus(
+                targetObject,
+                "Camera access requires HTTPS or localhost and a supported browser."
+            );
             return;
         }
 
-        textureStatus.textContent = "Requesting device camera access...";
+        updateImagePanelTextureStatus(
+            targetObject,
+            "Requesting device camera access..."
+        );
         let stream = null;
         try
         {
@@ -2757,9 +2800,11 @@ async function selectimagePanelTexture()
             const texture =
                 new THREE.VideoTexture(cameraTextureVideo);
             texture.colorSpace = THREE.SRGBColorSpace;
-            setimagePanelTexture(texture);
-            textureStatus.textContent =
-                "Using live device camera. Choose another texture to stop it.";
+            setimagePanelTexture(texture, true, targetObject);
+            updateImagePanelTextureStatus(
+                targetObject,
+                "Using live device camera. Choose another texture to stop it."
+            );
         }
         catch(error)
         {
@@ -2769,8 +2814,10 @@ async function selectimagePanelTexture()
             }
             if(selectionVersion === textureSelectionVersion)
             {
-                textureStatus.textContent =
-                    `Could not start device camera: ${error.message}`;
+                updateImagePanelTextureStatus(
+                    targetObject,
+                    `Could not start device camera: ${error.message}`
+                );
             }
         }
         return;
@@ -2778,14 +2825,24 @@ async function selectimagePanelTexture()
 
     if(textureType === "random")
     {
-        setimagePanelTexture(createRandomTexture(0x13579bdf));
-        textureStatus.textContent = "Using random texture.";
+        setimagePanelTexture(
+            createRandomTexture(0x13579bdf),
+            true,
+            targetObject
+        );
+        updateImagePanelTextureStatus(targetObject, "Using random texture.");
         return;
     }
 
-    setimagePanelTexture(createPatternTexture(textureType));
-    textureStatus.textContent =
-        `Using ${leftTextureSelect.selectedOptions[0].textContent.toLowerCase()} pattern.`;
+    setimagePanelTexture(
+        createPatternTexture(textureType),
+        true,
+        targetObject
+    );
+    updateImagePanelTextureStatus(
+        targetObject,
+        `Using ${leftTextureSelect.selectedOptions[0].textContent.toLowerCase()} pattern.`
+    );
 }
 
 leftTextureSelect.addEventListener(
@@ -2965,8 +3022,12 @@ textureImageFile.addEventListener(
         }
 
         const selectionVersion = ++textureSelectionVersion;
+        const targetObject = getSelectedImagePanelObject();
         stopTextureStream();
-        textureStatus.textContent = `Loading ${file.name}...`;
+        updateImagePanelTextureStatus(
+            targetObject,
+            `Loading ${file.name}...`
+        );
         const imageUrl = URL.createObjectURL(file);
         new THREE.TextureLoader().load(
             imageUrl,
@@ -2980,8 +3041,11 @@ textureImageFile.addEventListener(
                 }
 
                 texture.colorSpace = THREE.SRGBColorSpace;
-                setimagePanelTexture(texture);
-                textureStatus.textContent = `Using ${file.name}.`;
+                setimagePanelTexture(texture, true, targetObject);
+                updateImagePanelTextureStatus(
+                    targetObject,
+                    `Using ${file.name}.`
+                );
             },
             undefined,
             error =>
@@ -2989,8 +3053,10 @@ textureImageFile.addEventListener(
                 URL.revokeObjectURL(imageUrl);
                 if(selectionVersion === textureSelectionVersion)
                 {
-                    textureStatus.textContent =
-                        `Could not load ${file.name}: ${error.message || "unsupported image file"}.`;
+                    updateImagePanelTextureStatus(
+                        targetObject,
+                        `Could not load ${file.name}: ${error.message || "unsupported image file"}.`
+                    );
                 }
             }
         );
@@ -3013,12 +3079,22 @@ window.addEventListener(
             eventName,
             () =>
             {
-                if(texturedObject.material.map?.image === cameraTextureVideo)
-                {
-                    updateimagePanelTextureCrop(
-                        texturedObject.material.map
-                    );
-                }
+                [
+                    texturedObject,
+                    ...[...editableObjects.values()].filter(
+                        object => object.userData.patternedRectangle
+                    )
+                ].forEach(
+                    object =>
+                    {
+                        const texture =
+                            getImagePanelMaterial(object).map;
+                        if(texture?.image === cameraTextureVideo)
+                        {
+                            updateimagePanelTextureCrop(texture, object);
+                        }
+                    }
+                );
             }
         );
     }
@@ -3198,7 +3274,19 @@ function selectEditableObject(object)
         }
     );
     const isimagePanel = object === texturedObject;
-    imagePanelEditor.hidden = !isimagePanel;
+    const hasTextureEditor =
+        isimagePanel || object?.userData.patternedRectangle;
+    imagePanelEditor.hidden = !hasTextureEditor;
+    if(hasTextureEditor)
+    {
+        const textureType =
+            object.userData.textureType ??
+            (isimagePanel ? "random" : "checker");
+        leftTextureSelect.value = textureType;
+        textureImageFile.hidden = textureType !== "image";
+        textureStatus.textContent =
+            object.userData.textureStatus ?? "Choose a texture.";
+    }
     // document.getElementById("transformPositionRow").hidden = isimagePanel;
 
     if(object)
@@ -3228,9 +3316,9 @@ function selectEditableObject(object)
     (object, index) =>
     {
         const name = [
-            "Head",
-            "Plane",
-            "Image panel"
+            "White head",
+            "White rectangle",
+            "Patterned rectangle"
         ][index];
         registerEditableObject(object, name);
     }
@@ -3275,11 +3363,18 @@ transformControls.addEventListener(
     "objectChange",
     () =>
     {
-        if(selectedObject === texturedObject)
+        if(selectedObject === texturedObject ||
+            selectedObject?.userData.patternedRectangle)
         {
-            selectedObject.userData.manuallyPositioned = true;
-            updateimagePanelEditorFields();
-            updateimagePanelTextureCrop(selectedObject.material.map);
+            if(selectedObject === texturedObject)
+            {
+                selectedObject.userData.manuallyPositioned = true;
+                updateimagePanelEditorFields();
+            }
+            updateimagePanelTextureCrop(
+                getImagePanelMaterial(selectedObject).map,
+                selectedObject
+            );
         }
         updateTransformFields(selectedObject);
     }
@@ -3325,13 +3420,18 @@ document
                 }
                 selectedObject.updateMatrixWorld();
                 updateTransformFields(selectedObject);
-                if(selectedObject === texturedObject)
+                if(selectedObject === texturedObject ||
+                    selectedObject.userData.patternedRectangle)
                 {
-                    updateimagePanelEditorFields();
+                    if(selectedObject === texturedObject)
+                    {
+                        updateimagePanelEditorFields();
+                    }
                     if(transform === "scale")
                     {
                         updateimagePanelTextureCrop(
-                            selectedObject.material.map
+                            getImagePanelMaterial(selectedObject).map,
+                            selectedObject
                         );
                     }
                 }
@@ -3355,38 +3455,73 @@ document
             if(type === "head")
             {
                 object = createPotatoHead(1);
-                name = "Head";
+                name = "White head";
             }
             else if(type === "sphere")
             {
                 geometry = new THREE.SphereGeometry(1, 32, 24);
-                name = "Sphere";
+                name = "White sphere";
             }
-            else if(type === "plane")
+            else if(type === "rectangle")
             {
                 geometry = new THREE.PlaneGeometry(1, 1);
-                name = "Plane";
+                name = "White rectangle";
+                materialSide = THREE.DoubleSide;
+            }
+            else if(type === "patternedRectangle")
+            {
+                geometry = new THREE.PlaneGeometry(1, 1);
+                name = "Patterned rectangle";
                 materialSide = THREE.DoubleSide;
             }
             else if(type === "cylinder")
             {
                 geometry = new THREE.CylinderGeometry(1, 1, 1, 32);
-                name = "Cylinder";
+                name = "White cylinder";
             }
             else
             {
                 geometry = new THREE.BoxGeometry(1, 1, 1);
-                name = "Box";
+                name = "White box";
             }
 
             if(!object)
             {
-                object =
-                    new THREE.Mesh(
+                if(type === "patternedRectangle")
+                {
+                    const availablePatterns =
+                        ["checker", "stripes", "dots", "gradient"];
+                    const selectedPattern =
+                        availablePatterns.includes(leftTextureSelect.value)
+                            ? leftTextureSelect.value
+                            : "checker";
+                    const selectedPatternLabel =
+                        [...leftTextureSelect.options].find(
+                            option => option.value === selectedPattern
+                        ).textContent.toLowerCase();
+                    object = new THREE.Mesh(
                         geometry,
-                        createFeedbackMaterial(materialSide)
+                        new THREE.MeshBasicMaterial({
+                            map: createPatternTexture(selectedPattern),
+                            side: materialSide
+                        })
                     );
-                registerProjectorObject(object);
+                    object.layers.enable(projectorOccluderLayer);
+                    object.userData.patternedRectangle = true;
+                    object.userData.textureOwned = true;
+                    object.userData.textureType = selectedPattern;
+                    object.userData.textureStatus =
+                        `Using ${selectedPatternLabel} pattern.`;
+                }
+                else
+                {
+                    object =
+                        new THREE.Mesh(
+                            geometry,
+                            createFeedbackMaterial(materialSide)
+                        );
+                    registerProjectorObject(object);
+                }
             }
             object.position.set(0, 0, 25);
             name = `${name} ${nextObjectNumber++}`;
@@ -3426,6 +3561,7 @@ document
                     }
                     else
                     {
+                        child.material.map?.dispose();
                         child.material.dispose();
                     }
                 }
