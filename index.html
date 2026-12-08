@@ -1103,12 +1103,11 @@ function getFeedbackTargetSize()
 
 const feedbackTargetSize =
     getFeedbackTargetSize();
-const supportsDepthTexture =
+let supportsDepthTexture =
     renderer.capabilities.isWebGL2 ||
     renderer.extensions.has("WEBGL_depth_texture");
 const occlusionWarning =
     document.getElementById("occlusionWarning");
-occlusionWarning.hidden = supportsDepthTexture;
 
 let previousCameraTarget =
     new THREE.WebGLRenderTarget(
@@ -1148,7 +1147,7 @@ const projectedTarget =
        feedbackTargetSize.height
    );
 
-const projectorVisibilityTarget =
+let projectorVisibilityTarget =
     new THREE.WebGLRenderTarget(
         feedbackTargetSize.width,
         feedbackTargetSize.height,
@@ -1173,6 +1172,41 @@ if(supportsDepthTexture)
         THREE.NearestFilter;
     projectorVisibilityTarget.depthTexture.generateMipmaps = false;
 }
+
+function hasCompleteFramebuffer(target)
+{
+    const previousRenderTarget = renderer.getRenderTarget();
+    const context = renderer.getContext();
+
+    try
+    {
+        renderer.setRenderTarget(target);
+        return context.checkFramebufferStatus(context.FRAMEBUFFER) ===
+            context.FRAMEBUFFER_COMPLETE;
+    }
+    finally
+    {
+        renderer.setRenderTarget(previousRenderTarget);
+    }
+}
+
+if(supportsDepthTexture &&
+    !hasCompleteFramebuffer(projectorVisibilityTarget))
+{
+    supportsDepthTexture = false;
+    projectorVisibilityTarget.dispose();
+    projectorVisibilityTarget =
+        new THREE.WebGLRenderTarget(
+            feedbackTargetSize.width,
+            feedbackTargetSize.height,
+            {
+                depthBuffer:false,
+                stencilBuffer:false
+            }
+        );
+}
+occlusionWarning.hidden = supportsDepthTexture;
+
 const projectorVisibilityTexelSize =
     new THREE.Vector2(
         1/feedbackTargetSize.width,
