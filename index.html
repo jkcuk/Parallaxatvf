@@ -427,6 +427,13 @@ label{
                    hidden>
             <p id="projectorTextureStatus" aria-live="polite"></p>
         </div>
+        <label id="projectorOcclusionControl"
+               title="Use depth textures to hide projected light behind nearer surfaces">
+            <input id="projectorOcclusion"
+                   type="checkbox"
+                   checked>
+            Projector occlusion
+        </label>
     </fieldset>
     <label>
         Magnification:
@@ -1206,6 +1213,21 @@ if(supportsDepthTexture &&
         );
 }
 occlusionWarning.hidden = supportsDepthTexture;
+const projectorOcclusionCheckbox =
+    document.getElementById("projectorOcclusion");
+projectorOcclusionCheckbox.checked = supportsDepthTexture;
+projectorOcclusionCheckbox.disabled = !supportsDepthTexture;
+const projectorVisibilityEnabledUniform = {
+    value: supportsDepthTexture ? 1 : 0
+};
+projectorOcclusionCheckbox.addEventListener(
+    "change",
+    () =>
+    {
+        projectorVisibilityEnabledUniform.value =
+            projectorOcclusionCheckbox.checked ? 1 : 0;
+    }
+);
 
 const projectorVisibilityTexelSize =
     new THREE.Vector2(
@@ -1769,9 +1791,7 @@ const uniforms = {
             : seedTexture
     },
     projectorVisibilityEnabled :
-    {
-        value : supportsDepthTexture ? 1 : 0
-    },
+        projectorVisibilityEnabledUniform,
     projectorVisibilityTexelSize :
     {
         value : projectorVisibilityTexelSize
@@ -4211,7 +4231,8 @@ function animate(timestamp)
         lastFeedbackFrameTime === null ||
         timestamp - lastFeedbackFrameTime >= feedbackFrameDelay;
 
-    if(projectorOn && shouldProject && supportsDepthTexture)
+    if(projectorOn && shouldProject &&
+        projectorOcclusionCheckbox.checked)
     {
         renderProjectorVisibility();
     }
