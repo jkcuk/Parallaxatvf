@@ -1922,7 +1922,8 @@ function createFeedbackMaterial(side = THREE.FrontSide)
                     {
                         float nearestSurfaceDepth =
                             sampleNearestSurfaceDepth(uv);
-                        if(projectorDepth >
+                        if(nearestSurfaceDepth > 0.00001 &&
+                            projectorDepth >
                             nearestSurfaceDepth + 0.00001)
                         {
                             gl_FragColor =
