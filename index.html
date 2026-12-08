@@ -328,25 +328,6 @@ label{
     display:none;
 }
 
-#occlusionWarning{
-    position:fixed;
-    left:50%;
-    bottom:12px;
-    z-index:3;
-    max-width:calc(100vw - 24px);
-    padding:8px 12px;
-    transform:translateX(-50%);
-    border-radius:4px;
-    background:rgba(255,255,255,0.92);
-    color:#222;
-    font-size:14px;
-    text-align:center;
-    pointer-events:none;
-}
-
-#occlusionWarning[hidden]{
-    display:none;
-}
 </style>
 </head>
 
@@ -428,7 +409,7 @@ label{
             <p id="projectorTextureStatus" aria-live="polite"></p>
         </div>
         <label id="projectorOcclusionControl"
-               title="Use depth textures to hide projected light behind nearer surfaces">
+               title="Hide projected light behind nearer surfaces">
             <input id="projectorOcclusion"
                    type="checkbox"
                    checked>
@@ -592,10 +573,6 @@ label{
     <div id="cameraPreviewLabel">Next image to be projected</div>
     <canvas id="cameraPreviewCanvas" width="320" height="180"></canvas>
 </aside>
-
-<p id="occlusionWarning" role="status" aria-live="polite" hidden>
-    Depth textures are unavailable; projector occlusion is disabled.
-</p>
 
 <script type="module">
 
@@ -1110,11 +1087,6 @@ function getFeedbackTargetSize()
 
 const feedbackTargetSize =
     getFeedbackTargetSize();
-let supportsDepthTexture =
-    renderer.capabilities.isWebGL2 ||
-    renderer.extensions.has("WEBGL_depth_texture");
-const occlusionWarning =
-    document.getElementById("occlusionWarning");
 
 let previousCameraTarget =
     new THREE.WebGLRenderTarget(
@@ -1159,66 +1131,17 @@ let projectorVisibilityTarget =
         feedbackTargetSize.width,
         feedbackTargetSize.height,
         {
-            depthBuffer:supportsDepthTexture,
+            depthBuffer:true,
             stencilBuffer:false
         }
     );
-if(supportsDepthTexture)
-{
-    projectorVisibilityTarget.depthTexture =
-        new THREE.DepthTexture(
-            feedbackTargetSize.width,
-            feedbackTargetSize.height,
-            THREE.UnsignedIntType
-        );
-    projectorVisibilityTarget.depthTexture.format =
-        THREE.DepthFormat;
-    projectorVisibilityTarget.depthTexture.magFilter =
-        THREE.NearestFilter;
-    projectorVisibilityTarget.depthTexture.minFilter =
-        THREE.NearestFilter;
-    projectorVisibilityTarget.depthTexture.generateMipmaps = false;
-}
-
-function hasCompleteFramebuffer(target)
-{
-    const previousRenderTarget = renderer.getRenderTarget();
-    const context = renderer.getContext();
-
-    try
-    {
-        renderer.setRenderTarget(target);
-        return context.checkFramebufferStatus(context.FRAMEBUFFER) ===
-            context.FRAMEBUFFER_COMPLETE;
-    }
-    finally
-    {
-        renderer.setRenderTarget(previousRenderTarget);
-    }
-}
-
-if(supportsDepthTexture &&
-    !hasCompleteFramebuffer(projectorVisibilityTarget))
-{
-    supportsDepthTexture = false;
-    projectorVisibilityTarget.dispose();
-    projectorVisibilityTarget =
-        new THREE.WebGLRenderTarget(
-            feedbackTargetSize.width,
-            feedbackTargetSize.height,
-            {
-                depthBuffer:false,
-                stencilBuffer:false
-            }
-        );
-}
-occlusionWarning.hidden = supportsDepthTexture;
+projectorVisibilityTarget.texture.colorSpace = THREE.NoColorSpace;
+projectorVisibilityTarget.texture.magFilter = THREE.NearestFilter;
+projectorVisibilityTarget.texture.minFilter = THREE.NearestFilter;
 const projectorOcclusionCheckbox =
     document.getElementById("projectorOcclusion");
-projectorOcclusionCheckbox.checked = supportsDepthTexture;
-projectorOcclusionCheckbox.disabled = !supportsDepthTexture;
 const projectorVisibilityEnabledUniform = {
-    value: supportsDepthTexture ? 1 : 0
+    value: projectorOcclusionCheckbox.checked ? 1 : 0
 };
 projectorOcclusionCheckbox.addEventListener(
     "change",
@@ -1764,11 +1687,38 @@ const projectionCamera =
     new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
 const projectorVisibilityMaterial =
-    new THREE.MeshBasicMaterial({
-        color:0xffffff,
+    new THREE.ShaderMaterial({
         side:THREE.DoubleSide,
         depthTest:true,
-        depthWrite:true
+        depthWrite:true,
+        toneMapped:false,
+        vertexShader:`
+            void main()
+            {
+                gl_Position =
+                    projectionMatrix *
+                    modelViewMatrix *
+                    vec4(position, 1.0);
+            }
+        `,
+        fragmentShader:`
+            vec2 packProjectorDepth(float depth)
+            {
+                vec2 packedDepth =
+                    fract(depth * vec2(1.0, 255.0));
+                packedDepth.x -= packedDepth.y/255.0;
+                return packedDepth;
+            }
+
+            void main()
+            {
+                gl_FragColor = vec4(
+                    packProjectorDepth(gl_FragCoord.z),
+                    0.0,
+                    1.0
+                );
+            }
+        `
     });
 
 ///////////////////////////////////////////////////////////////////////////
@@ -1786,9 +1736,7 @@ const uniforms = {
     feedbackTexelSize : feedbackTexelSizeUniform,
     projectorVisibilityTex :
     {
-        value : supportsDepthTexture
-            ? projectorVisibilityTarget.depthTexture
-            : seedTexture
+        value : projectorVisibilityTarget.texture
     },
     projectorVisibilityEnabled :
         projectorVisibilityEnabledUniform,
@@ -1897,12 +1845,16 @@ function createFeedbackMaterial(side = THREE.FrontSide)
                         vec2 sampleUv =
                             (baseTexel + vec2(float(x), float(y))) *
                             projectorVisibilityTexelSize;
+                            vec2 packedDepth =
+                                texture2D(
+                                    projectorVisibilityTex,
+                                    sampleUv
+                                ).rg;
+                            float sampleDepth =
+                                packedDepth.x + packedDepth.y/255.0;
                         depth = max(
                             depth,
-                            texture2D(
-                                projectorVisibilityTex,
-                                sampleUv
-                            ).x
+                                sampleDepth
                         );
                     }
                 }
