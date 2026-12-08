@@ -327,6 +327,26 @@ label{
 #projectorTextureControls[hidden]{
     display:none;
 }
+
+#occlusionWarning{
+    position:fixed;
+    left:50%;
+    bottom:12px;
+    z-index:3;
+    max-width:calc(100vw - 24px);
+    padding:8px 12px;
+    transform:translateX(-50%);
+    border-radius:4px;
+    background:rgba(255,255,255,0.92);
+    color:#222;
+    font-size:14px;
+    text-align:center;
+    pointer-events:none;
+}
+
+#occlusionWarning[hidden]{
+    display:none;
+}
 </style>
 </head>
 
@@ -565,6 +585,10 @@ label{
     <div id="cameraPreviewLabel">Next image to be projected</div>
     <canvas id="cameraPreviewCanvas" width="320" height="180"></canvas>
 </aside>
+
+<p id="occlusionWarning" role="status" aria-live="polite" hidden>
+    Depth textures are unavailable; projector occlusion is disabled.
+</p>
 
 <script type="module">
 
@@ -1079,6 +1103,12 @@ function getFeedbackTargetSize()
 
 const feedbackTargetSize =
     getFeedbackTargetSize();
+const supportsDepthTexture =
+    renderer.capabilities.isWebGL2 ||
+    renderer.extensions.has("WEBGL_depth_texture");
+const occlusionWarning =
+    document.getElementById("occlusionWarning");
+occlusionWarning.hidden = supportsDepthTexture;
 
 let previousCameraTarget =
     new THREE.WebGLRenderTarget(
@@ -1123,23 +1153,26 @@ const projectorVisibilityTarget =
         feedbackTargetSize.width,
         feedbackTargetSize.height,
         {
-            depthBuffer:true,
+            depthBuffer:supportsDepthTexture,
             stencilBuffer:false
         }
     );
-projectorVisibilityTarget.depthTexture =
-    new THREE.DepthTexture(
-        feedbackTargetSize.width,
-        feedbackTargetSize.height,
-        THREE.UnsignedIntType
-    );
-projectorVisibilityTarget.depthTexture.format =
-    THREE.DepthFormat;
-projectorVisibilityTarget.depthTexture.magFilter =
-    THREE.NearestFilter;
-projectorVisibilityTarget.depthTexture.minFilter =
-    THREE.NearestFilter;
-projectorVisibilityTarget.depthTexture.generateMipmaps = false;
+if(supportsDepthTexture)
+{
+    projectorVisibilityTarget.depthTexture =
+        new THREE.DepthTexture(
+            feedbackTargetSize.width,
+            feedbackTargetSize.height,
+            THREE.UnsignedIntType
+        );
+    projectorVisibilityTarget.depthTexture.format =
+        THREE.DepthFormat;
+    projectorVisibilityTarget.depthTexture.magFilter =
+        THREE.NearestFilter;
+    projectorVisibilityTarget.depthTexture.minFilter =
+        THREE.NearestFilter;
+    projectorVisibilityTarget.depthTexture.generateMipmaps = false;
+}
 const projectorVisibilityTexelSize =
     new THREE.Vector2(
         1/feedbackTargetSize.width,
@@ -1697,7 +1730,13 @@ const uniforms = {
     feedbackTexelSize : feedbackTexelSizeUniform,
     projectorVisibilityTex :
     {
-        value : projectorVisibilityTarget.depthTexture
+        value : supportsDepthTexture
+            ? projectorVisibilityTarget.depthTexture
+            : seedTexture
+    },
+    projectorVisibilityEnabled :
+    {
+        value : supportsDepthTexture ? 1 : 0
     },
     projectorVisibilityTexelSize :
     {
@@ -1745,6 +1784,7 @@ function createFeedbackMaterial(side = THREE.FrontSide)
 
             uniform sampler2D feedbackTex;
             uniform sampler2D projectorVisibilityTex;
+            uniform float projectorVisibilityEnabled;
             uniform vec2 projectorVisibilityTexelSize;
             uniform float cameraImageLinear;
             uniform vec2 feedbackTexelSize;
@@ -1844,13 +1884,20 @@ function createFeedbackMaterial(side = THREE.FrontSide)
                 }
                 else
                 {
-                    float nearestSurfaceDepth =
-                        sampleNearestSurfaceDepth(uv);
-                    if(projectorDepth >
-                        nearestSurfaceDepth + 0.00001)
+                    if(projectorVisibilityEnabled > 0.5)
                     {
-                        gl_FragColor =
-                            vec4(0.015, 0.015, 0.015, 1.0);
+                        float nearestSurfaceDepth =
+                            sampleNearestSurfaceDepth(uv);
+                        if(projectorDepth >
+                            nearestSurfaceDepth + 0.00001)
+                        {
+                            gl_FragColor =
+                                vec4(0.015, 0.015, 0.015, 1.0);
+                        }
+                        else
+                        {
+                            gl_FragColor = sampleFeedback(uv);
+                        }
                     }
                     else
                     {
@@ -4129,7 +4176,7 @@ function animate(timestamp)
         lastFeedbackFrameTime === null ||
         timestamp - lastFeedbackFrameTime >= feedbackFrameDelay;
 
-    if(projectorOn && shouldProject)
+    if(projectorOn && shouldProject && supportsDepthTexture)
     {
         renderProjectorVisibility();
     }
