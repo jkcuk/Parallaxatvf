@@ -552,6 +552,16 @@ label{
                 <option value="image">Image file...</option>
                 <option value="camera">Device camera</option>
             </select>
+            <label>
+                Scale factor:
+                <input id="textureScaleFactor"
+                       type="range"
+                       min="0.25"
+                       max="4"
+                       value="1"
+                       step="0.01">
+                <span id="textureScaleFactorValue">1.00×</span>
+            </label>
             <input id="textureImageFile"
                 type="file"
                 accept="image/*"
@@ -2470,6 +2480,7 @@ function createRandomTexture(seed)
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
     texture.needsUpdate = true;
+    texture.userData.patternTexture = true;
     return texture;
 }
 
@@ -2541,6 +2552,10 @@ const textureImageFile =
     document.getElementById("textureImageFile");
 const textureStatus =
     document.getElementById("textureStatus");
+const textureScaleFactorSlider =
+    document.getElementById("textureScaleFactor");
+const textureScaleFactorValue =
+    document.getElementById("textureScaleFactorValue");
 const cameraTextureVideo =
     document.createElement("video");
 cameraTextureVideo.autoplay = true;
@@ -2562,6 +2577,7 @@ let projectorTexture =
 texturedObject.userData.textureOwned = true;
 texturedObject.userData.textureType = "random";
 texturedObject.userData.textureStatus = "Using random texture.";
+texturedObject.userData.textureScaleFactor = 1;
 
 function getSelectedImagePanelObject()
 {
@@ -2609,13 +2625,23 @@ function updateimagePanelTextureCrop(
         textureAspect < panelAspect
             ? textureAspect/panelAspect
             : 1;
+    const textureScale =
+        texture.userData.patternTexture
+            ? object.userData.textureScaleFactor ?? 1
+            : 1;
+    const scaledRepeatX = repeatX/textureScale;
+    const scaledRepeatY = repeatY/textureScale;
 
-    texture.wrapS = THREE.ClampToEdgeWrapping;
-    texture.wrapT = THREE.ClampToEdgeWrapping;
-    texture.repeat.set(repeatX, repeatY);
+    const wrapMode =
+        texture.userData.patternTexture
+            ? THREE.RepeatWrapping
+            : THREE.ClampToEdgeWrapping;
+    texture.wrapS = wrapMode;
+    texture.wrapT = wrapMode;
+    texture.repeat.set(scaledRepeatX, scaledRepeatY);
     texture.offset.set(
-        (1 - repeatX)*0.5,
-        (1 - repeatY)*0.5
+        (1 - scaledRepeatX)*0.5,
+        (1 - scaledRepeatY)*0.5
     );
     texture.needsUpdate = true;
 }
@@ -2750,9 +2776,9 @@ function createPatternTexture(pattern, periodicTile = false)
     {
         const spacing = periodicTile ? size : 6.4;
         const radius = periodicTile ? size*(0.8/6.4) : 0.8;
-        context.fillStyle = "#f5f5f5";
-        context.fillRect(0, 0, size, size);
         context.fillStyle = "#222222";
+        context.fillRect(0, 0, size, size);
+        context.fillStyle = "#f5f5f5";
         if(periodicTile)
         {
             context.beginPath();
@@ -2787,6 +2813,7 @@ function createPatternTexture(pattern, periodicTile = false)
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
+    texture.userData.patternTexture = true;
     if(periodicTile && tileRepeats[pattern])
     {
         texture.userData.projectorTileRepeats =
@@ -3336,7 +3363,12 @@ function selectEditableObject(object)
         const textureType =
             object.userData.textureType ??
             (isimagePanel ? "random" : "checker");
+        const textureScaleFactor =
+            object.userData.textureScaleFactor ?? 1;
         leftTextureSelect.value = textureType;
+        textureScaleFactorSlider.value = textureScaleFactor;
+        textureScaleFactorValue.textContent =
+            `${textureScaleFactor.toFixed(2)}×`;
         textureImageFile.hidden = textureType !== "image";
         textureStatus.textContent =
             object.userData.textureStatus ?? "Choose a texture.";
@@ -3566,6 +3598,11 @@ document
                     object.userData.textureType = selectedPattern;
                     object.userData.textureStatus =
                         `Using ${selectedPatternLabel} pattern.`;
+                    object.userData.textureScaleFactor = 1;
+                    updateimagePanelTextureCrop(
+                        object.material.map,
+                        object
+                    );
                 }
                 else
                 {
@@ -3854,6 +3891,31 @@ projectionMagnificationSlider.addEventListener(
     updateProjectionMagnification
 );
 updateProjectionMagnification();
+
+textureScaleFactorSlider.addEventListener(
+    "input",
+    () =>
+    {
+        if(!selectedObject ||
+            (selectedObject !== texturedObject &&
+                !selectedObject.userData.patternedRectangle))
+        {
+            return;
+        }
+
+        const textureScaleFactor =
+            Number(textureScaleFactorSlider.value);
+        selectedObject.userData.textureScaleFactor =
+            textureScaleFactor;
+        textureScaleFactorValue.textContent =
+            `${textureScaleFactor.toFixed(2)}×`;
+        const texture = getImagePanelMaterial(selectedObject).map;
+        if(texture?.userData.patternTexture)
+        {
+            updateimagePanelTextureCrop(texture, selectedObject);
+        }
+    }
+);
 
 function updateProjectionRotation()
 {
